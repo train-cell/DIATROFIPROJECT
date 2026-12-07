@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct OrchardApp: App {
     @StateObject private var container = AppContainer.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -35,6 +36,11 @@ struct OrchardApp: App {
             .tint(OrchardColors.appleRed)
             .fontDesign(.rounded)
             .environmentObject(container)
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    container.reconcileWidgetPendingLogs()
+                }
+            }
         }
     }
 }

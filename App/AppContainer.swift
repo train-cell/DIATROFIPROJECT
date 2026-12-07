@@ -10,6 +10,9 @@ import OrchardServices
 #if canImport(HealthKit)
 import HealthKit
 #endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 /// Main application state and dependency container for Orchard.
 @MainActor
@@ -70,25 +73,41 @@ public final class AppContainer: ObservableObject {
     }
     @Published public var aiChatMessages: [AICoachChatMessage] = []
 
+    private static let dayKeyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    public static func dateKey(for date: Date) -> String {
+        dayKeyFormatter.string(from: date)
+    }
+
     // MARK: - 12 Premier Athletic Features State
-    @Published public var weightLogs: [DailyWeightLog] = [
-        DailyWeightLog(date: Date().addingTimeInterval(-13 * 86400), weightKg: 82.0, intakeKcal: 2300),
-        DailyWeightLog(date: Date().addingTimeInterval(-10 * 86400), weightKg: 81.8, intakeKcal: 2250),
-        DailyWeightLog(date: Date().addingTimeInterval(-7 * 86400), weightKg: 81.5, intakeKcal: 2320),
-        DailyWeightLog(date: Date().addingTimeInterval(-4 * 86400), weightKg: 81.3, intakeKcal: 2280),
-        DailyWeightLog(date: Date(), weightKg: 81.0, intakeKcal: 2300)
-    ]
+    @Published public var weightLogs: [DailyWeightLog] = [] {
+        didSet { persistWeightLogs() }
+    }
     @Published public var coachingGoal: CoachingGoal = .maintenance
     @Published public var targetGoalWeightKg: Double = 78.0
-    @Published public var digestiveLogs: [DigestiveLog] = []
-    @Published public var customRecipes: [CustomRecipe] = []
+    @Published public var digestiveLogs: [DigestiveLog] = [] {
+        didSet { persistDigestiveLogs() }
+    }
+    @Published public var customRecipes: [CustomRecipe] = [] {
+        didSet { persistCustomRecipes() }
+    }
     @Published public var fastingProtocol: FastingProtocol = .classic16_8
+
+    /// Backup of previous plan before an AI Plan Import overwrite (supports 1-tap Undo).
+    @Published public var previousPlanBackup: Plan? = nil
 
     @Published public var resolvedEvents: [ScheduledEvent] = []
     @Published public var appleProgress: AppleProgress = AppleProgress()
     @Published public var supplementProgress: SupplementProgress = SupplementProgress(completed: 0, total: 0, isCompleted: true)
     @Published public var energyBalance: EnergyBalanceSummary?
-    @Published public var sleepEntries: [SleepEntry] = []
+    @Published public var sleepEntries: [SleepEntry] = [] {
+        didSet { persistSleepEntries() }
+    }
     @Published public var weeklyStats: WeeklyStats?
 
     public init(healthStore: (any HealthStoreProtocol)? = nil) {
@@ -129,6 +148,10 @@ public final class AppContainer: ObservableObject {
         self.waterIntakeMl = UserDefaults.standard.double(forKey: "orchard.water.\(todayKey)")
         if NSClassFromString("XCTestCase") == nil {
             self.logEntries = Self.loadLogEntries(forDateKey: todayKey)
+            self.weightLogs = Self.loadPersisted([DailyWeightLog].self, key: "orchard.weightLogs") ?? []
+            self.sleepEntries = Self.loadPersisted([SleepEntry].self, key: "orchard.sleepEntries") ?? []
+            self.digestiveLogs = Self.loadPersisted([DigestiveLog].self, key: "orchard.digestiveLogs") ?? []
+            self.customRecipes = Self.loadPersisted([CustomRecipe].self, key: "orchard.customRecipes") ?? []
         } else {
             self.logEntries = []
         }
@@ -136,10 +159,103 @@ public final class AppContainer: ObservableObject {
         // 4. Resolve initial schedule & progress
         self.refreshSchedule()
 
+        // 4b. Reconcile any pending meals tapped from the Widget
+        if NSClassFromString("XCTestCase") == nil {
+            reconcileWidgetPendingLogs()
+        }
+
         // 5. Background sync with HealthKit sleep
         Task { [weak self] in
             await self?.syncHealthKitSleep()
         }
+    }
+
+    private static func loadPersisted<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func persistWeightLogs() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if let data = try? JSONEncoder().encode(weightLogs) {
+            UserDefaults.standard.set(data, forKey: "orchard.weightLogs")
+        }
+    }
+
+    private func persistSleepEntries() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if let data = try? JSONEncoder().encode(sleepEntries) {
+            UserDefaults.standard.set(data, forKey: "orchard.sleepEntries")
+        }
+    }
+
+    private func persistDigestiveLogs() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if let data = try? JSONEncoder().encode(digestiveLogs) {
+            UserDefaults.standard.set(data, forKey: "orchard.digestiveLogs")
+        }
+    }
+
+    private func persistCustomRecipes() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if let data = try? JSONEncoder().encode(customRecipes) {
+            UserDefaults.standard.set(data, forKey: "orchard.customRecipes")
+        }
+    }
+
+    /// Saves or updates the user's morning subjective sleep rating and tags for the given date.
+    public func saveSleepFeedback(for date: Date = Date(), rating: Int, tags: [String]) {
+        if let idx = sleepEntries.firstIndex(where: { Calendar.current.isDate($0.date, inSameDayAs: date) }) {
+            var updated = sleepEntries[idx]
+            updated.rating = rating
+            updated.tags = tags
+            sleepEntries[idx] = updated
+        } else {
+            let entry = SleepEntry(date: date, rating: rating, tags: tags)
+            sleepEntries.insert(entry, at: 0)
+        }
+        refreshSchedule()
+    }
+
+    /// Records a real daily weight measurement for TDEE / projection calculations.
+    public func addWeightLog(weightKg: Double, date: Date = Date()) {
+        guard weightKg > 20.0 && weightKg < 250.0 else { return }
+        let intake = energyBalance?.consumedKcal ?? appleProgress.totalEatenKcal
+        if let idx = weightLogs.firstIndex(where: { Calendar.current.isDate($0.date, inSameDayAs: date) }) {
+            weightLogs[idx] = DailyWeightLog(date: date, weightKg: weightKg, intakeKcal: intake)
+        } else {
+            weightLogs.append(DailyWeightLog(date: date, weightKg: weightKg, intakeKcal: intake))
+            weightLogs.sort { $0.date < $1.date }
+        }
+    }
+
+    /// Saves a backup of the current plan before overwriting templates, enabling 1-tap restore.
+    public func applyImportedTemplates(_ templates: [String: DayTemplate]) {
+        previousPlanBackup = plan
+        for (key, tmpl) in templates {
+            plan.templates[key] = tmpl
+        }
+        if plan.templates[selectedTemplateKey] == nil {
+            selectTemplate(key: templates.keys.sorted().first ?? "training")
+        } else {
+            refreshSchedule()
+        }
+    }
+
+    /// Restores the plan backed up prior to the last AI import.
+    public func restorePreviousPlan() {
+        guard let backup = previousPlanBackup else { return }
+        plan = backup
+        previousPlanBackup = nil
+        refreshSchedule()
+    }
+
+    /// Loads persisted log entries for any historical calendar date (used by Insights & Orchard calendar).
+    public func persistedLogEntries(for date: Date) -> [LogEntry] {
+        if Calendar.current.isDate(date, inSameDayAs: selectedDate) {
+            return logEntries
+        }
+        return Self.loadLogEntries(forDateKey: Self.dateKey(for: date))
     }
 
     public func syncHealthKitSleep() async {
@@ -219,26 +335,28 @@ public final class AppContainer: ObservableObject {
     // MARK: - Water Hydration Operations
     public func addWater(ml: Double) {
         waterIntakeMl = max(0.0, waterIntakeMl + ml)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let dateKey = formatter.string(from: selectedDate)
+        let dateKey = Self.dateKey(for: selectedDate)
         UserDefaults.standard.set(waterIntakeMl, forKey: "orchard.water.\(dateKey)")
-
-        #if canImport(HealthKit)
-        if ml > 0, let quantityType = HKQuantityType.quantityType(forIdentifier: .dietaryWater) {
-            let quantity = HKQuantity(unit: .literUnit(with: .milli), doubleValue: ml)
-            let sample = HKQuantitySample(type: quantityType, quantity: quantity, start: Date(), end: Date())
-            HKHealthStore().save(sample) { _, _ in }
-        }
-        #endif
+        syncDailyWaterToHealthKit(totalMl: waterIntakeMl, dateKey: dateKey, date: selectedDate)
     }
 
     public func resetWater() {
         waterIntakeMl = 0.0
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let dateKey = formatter.string(from: selectedDate)
+        let dateKey = Self.dateKey(for: selectedDate)
         UserDefaults.standard.removeObject(forKey: "orchard.water.\(dateKey)")
+        syncDailyWaterToHealthKit(totalMl: 0.0, dateKey: dateKey, date: selectedDate)
+    }
+
+    private func syncDailyWaterToHealthKit(totalMl: Double, dateKey: String, date: Date) {
+        let store = self.healthStore
+        let syncId = "orchard.water.\(dateKey)"
+        Task {
+            if totalMl > 0 {
+                try? await store.writeWaterLog(ml: totalMl, date: date, syncIdentifier: syncId)
+            } else {
+                try? await store.deleteWaterLog(syncIdentifier: syncId)
+            }
+        }
     }
 
     // MARK: - Persistence for Log Entries
@@ -264,7 +382,10 @@ public final class AppContainer: ObservableObject {
         event: ScheduledEvent,
         selectedOption: PlanOption? = nil,
         status: LogStatus = .done,
-        kcal: Double? = nil
+        kcal: Double? = nil,
+        protein: Double? = nil,
+        carbs: Double? = nil,
+        fat: Double? = nil
     ) {
         let wasAlreadyDone = logEntries.contains { ($0.itemId == event.itemId || $0.eventKey == event.id) && $0.status == .done }
 
@@ -280,9 +401,9 @@ public final class AppContainer: ObservableObject {
             status: status,
             timestamp: Date(),
             kcal: kcal ?? optMacros?.kcal ?? event.item.kcal,
-            protein: optMacros?.protein ?? event.item.protein,
-            carbs: optMacros?.carbs ?? event.item.carbs,
-            fat: optMacros?.fat ?? event.item.fat,
+            protein: protein ?? optMacros?.protein ?? event.item.protein,
+            carbs: carbs ?? optMacros?.carbs ?? event.item.carbs,
+            fat: fat ?? optMacros?.fat ?? event.item.fat,
             source: .plan,
             note: opt?.title ?? event.item.title,
             selectedOptionId: opt?.id,
@@ -607,6 +728,48 @@ public final class AppContainer: ObservableObject {
             dailyBalances: [energyBalance?.balanceNow ?? 0.0],
             now: Date()
         )
+
+        syncWidgetSnapshot()
+    }
+
+    /// Synchronizes today's progress snapshot to the shared App Group and reloads WidgetKit timelines.
+    private func syncWidgetSnapshot() {
+        guard NSClassFromString("XCTestCase") == nil,
+              Calendar.current.isDateInToday(selectedDate) else {
+            return
+        }
+
+        let nextMeal = resolvedEvents.first { event in
+            event.item.type == .meal && !logEntries.contains { ($0.itemId == event.itemId || $0.eventKey == event.id) && $0.status == .done }
+        }
+
+        let snapshot = WidgetTodaySnapshot(
+            progressFraction: appleProgress.progressFraction,
+            eatenKcal: appleProgress.totalEatenKcal,
+            plannedKcal: appleProgress.totalPlannedKcal,
+            nextMealId: nextMeal?.itemId,
+            nextMealTitle: nextMeal?.item.title,
+            nextMealTime: nextMeal?.resolvedTime,
+            balanceNow: energyBalance?.balanceNow,
+            lastUpdated: Date()
+        )
+        WidgetSnapshotStore().save(snapshot: snapshot)
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
+    /// Applies any pending meals logged via the interactive Widget intent while the app was in background.
+    public func reconcileWidgetPendingLogs() {
+        let pendingIds = WidgetSnapshotStore().consumePendingMealLogs()
+        guard !pendingIds.isEmpty else { return }
+        for mealId in pendingIds {
+            if let event = resolvedEvents.first(where: { $0.itemId == mealId }),
+               !logEntries.contains(where: { $0.itemId == mealId && $0.status == .done }) {
+                logMeal(event: event)
+            }
+        }
     }
 
     // MARK: - Plan Loading Helper
@@ -702,16 +865,28 @@ public final class AppContainer: ObservableObject {
     }
 
     public var todayMicronutrients: MicronutrientIntake {
-        MicronutrientIntake(
-            sodiumMg: 2850.0,
-            potassiumMg: 3100.0,
-            magnesiumMg: 390.0,
-            calciumMg: 1050.0,
-            zincMg: 14.5,
-            ironMg: 16.0,
-            vitaminDIU: 2500.0,
-            vitaminCMg: 130.0,
-            fiberGrams: 34.0
+        // Compute honestly from today's actual logged meals, hydration, and supplements (zero fake static baseline)
+        let eatenFraction = max(0.0, min(appleProgress.progressFraction, 1.5))
+        let doneNotes = logEntries
+            .filter { $0.status == .done }
+            .compactMap { ($0.note ?? $0.itemId).lowercased() }
+
+        let high5Count = Double(doneNotes.filter { $0.contains("high5") || $0.contains("ηλεκτρολύτ") }.count)
+        let hasSolumag = doneNotes.contains { $0.contains("solumag") || $0.contains("μαγνήσιο") }
+        let hasFerro = doneNotes.contains { $0.contains("ferro") || $0.contains("σίδηρο") }
+        let hasVitC = doneNotes.contains { $0.contains("βιταμίνη c") || $0.contains("vitamin c") }
+        let hasV2000 = doneNotes.contains { $0.contains("v2000") || $0.contains("solgar") }
+
+        return MicronutrientIntake(
+            sodiumMg: round(eatenFraction * 1800.0 + high5Count * 500.0),
+            potassiumMg: round(eatenFraction * 2800.0 + high5Count * 140.0),
+            magnesiumMg: round(eatenFraction * 220.0 + high5Count * 56.0 + (hasSolumag ? 150.0 : 0.0)),
+            calciumMg: round(eatenFraction * 950.0 + high5Count * 22.0),
+            zincMg: round((eatenFraction * 11.0 + (hasV2000 ? 10.0 : 0.0)) * 10.0) / 10.0,
+            ironMg: round((eatenFraction * 10.0 + (hasFerro ? 100.0 : 0.0)) * 10.0) / 10.0,
+            vitaminDIU: round(eatenFraction * 400.0 + (hasV2000 ? 1000.0 : 0.0)),
+            vitaminCMg: round(eatenFraction * 85.0 + (hasVitC ? 500.0 : 0.0) + (hasV2000 ? 150.0 : 0.0)),
+            fiberGrams: round(eatenFraction * 32.0)
         )
     }
 
@@ -743,7 +918,7 @@ public final class AppContainer: ObservableObject {
             date: selectedDate,
             isNutritionCompleted: appleProgress.progressFraction >= 0.75,
             isHydrationCompleted: waterIntakeMl >= targetWaterMl,
-            isSleepCompleted: (sleepEntries.first?.recoveryScore ?? 80) >= 75,
+            isSleepCompleted: (sleepEntries.first?.recoveryScore ?? 0) >= 75,
             isSupplementsCompleted: supplementProgress.total == 0 || supplementProgress.isCompleted
         )
         return HabitStreakEngine.computeStreaks(history: [todayStatus])
@@ -830,8 +1005,8 @@ public final class AppContainer: ObservableObject {
             carbsGrams: macros.carbs,
             fatGrams: macros.fat,
             waterMl: waterIntakeMl,
-            sleepHours: Double(sleepEntries.first?.asleepMinutes ?? 450) / 60.0,
-            sleepRecoveryScore: sleepEntries.first?.recoveryScore ?? 85,
+            sleepHours: Double(sleepEntries.first?.asleepMinutes ?? 0) / 60.0,
+            sleepRecoveryScore: sleepEntries.first?.recoveryScore ?? 0,
             adherencePercent: Int(round(appleProgress.progressFraction * 100.0))
         )
         return ReportExportEngine.generateCSV(records: [record])
@@ -854,8 +1029,8 @@ public final class AppContainer: ObservableObject {
             carbsGrams: macros.carbs,
             fatGrams: macros.fat,
             waterMl: waterIntakeMl,
-            sleepHours: Double(sleepEntries.first?.asleepMinutes ?? 450) / 60.0,
-            sleepRecoveryScore: sleepEntries.first?.recoveryScore ?? 85,
+            sleepHours: Double(sleepEntries.first?.asleepMinutes ?? 0) / 60.0,
+            sleepRecoveryScore: sleepEntries.first?.recoveryScore ?? 0,
             adherencePercent: Int(round(appleProgress.progressFraction * 100.0))
         )
         return ReportExportEngine.generateCoachSummary(athleteName: "John Akrivos", records: [record])
