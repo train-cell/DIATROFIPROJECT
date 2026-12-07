@@ -27,12 +27,27 @@ public enum AICoachResponseValidator {
             if let w = a.waterMl { a.waterMl = (w.isNaN || w.isInfinite) ? 0.0 : max(0.0, w) }
 
             // 2. Deterministic Hydration from PlanItem / PlanOption if itemId is provided
+            var matchedPlanItem = false
             if let itemId = a.itemId {
                 let targetTemplate = plan.templates[templateKey]
                 let matchedItem = targetTemplate?.items.first { $0.id == itemId }
                     ?? plan.templates.values.flatMap(\.items).first { $0.id == itemId }
 
                 if let item = matchedItem {
+                    matchedPlanItem = true
+
+                    // Check if AI-supplied kcal exceeds plausibility bounds (> 3500 kcal)
+                    let aiKcalImplausible: Bool = {
+                        guard let k = a.kcal, k > 0 else { return false }
+                        let check = FoodEstimateValidator.validate(
+                            kcal: k,
+                            protein: a.protein ?? 0,
+                            carbs: a.carbs ?? 0,
+                            fat: a.fat ?? 0
+                        )
+                        return !check.isValid
+                    }()
+
                     // Try to resolve matching PlanOption first (exact or normalized ID)
                     if let optId = a.selectedOptionId {
                         let matchedOption = item.options?.first(where: {
@@ -43,22 +58,48 @@ public enum AICoachResponseValidator {
                         })
 
                         if let option = matchedOption {
-                            if a.kcal == nil || a.kcal == 0 { a.kcal = option.kcal }
-                            if a.protein == nil || a.protein == 0 { a.protein = option.protein }
-                            if a.carbs == nil || a.carbs == 0 { a.carbs = option.carbs }
-                            if a.fat == nil || a.fat == 0 { a.fat = option.fat }
+                            if a.kcal == nil || a.kcal == 0 || aiKcalImplausible { a.kcal = option.kcal }
+                            if a.protein == nil || a.protein == 0 || aiKcalImplausible { a.protein = option.protein }
+                            if a.carbs == nil || a.carbs == 0 || aiKcalImplausible { a.carbs = option.carbs }
+                            if a.fat == nil || a.fat == 0 || aiKcalImplausible { a.fat = option.fat }
                         }
                     }
 
                     // Fallback to PlanItem macros
-                    if a.kcal == nil || a.kcal == 0 { a.kcal = item.kcal }
-                    if a.protein == nil || a.protein == 0 { a.protein = item.protein }
-                    if a.carbs == nil || a.carbs == 0 { a.carbs = item.carbs }
-                    if a.fat == nil || a.fat == 0 { a.fat = item.fat }
+                    if a.kcal == nil || a.kcal == 0 || aiKcalImplausible { a.kcal = item.kcal }
+                    if a.protein == nil || a.protein == 0 || aiKcalImplausible { a.protein = item.protein }
+                    if a.carbs == nil || a.carbs == 0 || aiKcalImplausible { a.carbs = item.carbs }
+                    if a.fat == nil || a.fat == 0 || aiKcalImplausible { a.fat = item.fat }
 
                     // Hydrate water from PlanItem
                     if a.waterMl == nil, let itemWater = item.waterMl {
                         a.waterMl = itemWater
+                    }
+                }
+            }
+
+            // 3. Wire FoodEstimateValidator for plausibility & macro consistency on all food/meal actions
+            if a.kind == .meal || (!matchedPlanItem && (a.kcal ?? 0) > 0) {
+                let k = a.kcal ?? 0.0
+                let p = a.protein ?? 0.0
+                let c = a.carbs ?? 0.0
+                let f = a.fat ?? 0.0
+                let validation = FoodEstimateValidator.validate(kcal: k, protein: p, carbs: c, fat: f)
+                switch validation {
+                case .valid:
+                    break
+                case .invalid:
+                    if k > FoodEstimateValidator.maxPlausibleMealCalories {
+                        a.kcal = FoodEstimateValidator.maxPlausibleMealCalories
+                        let warning = "⚠️ Περιορίστηκε στο μέγιστο όριο (\(Int(FoodEstimateValidator.maxPlausibleMealCalories)) kcal)"
+                        a.notes = a.notes.map { "\($0) • \(warning)" } ?? warning
+                    }
+                case .warning:
+                    // Only annotate custom estimates (not exact plan items) when macros deviate > 15%
+                    if !matchedPlanItem {
+                        let macroKcal = Int(round(4.0 * p + 4.0 * c + 9.0 * f))
+                        let warning = "⚠️ Απόκλιση macros (~\(macroKcal) kcal)"
+                        a.notes = a.notes.map { "\($0) • \(warning)" } ?? warning
                     }
                 }
             }

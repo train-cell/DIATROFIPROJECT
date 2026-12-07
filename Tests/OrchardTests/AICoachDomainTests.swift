@@ -574,6 +574,58 @@ final class AICoachDomainTests: XCTestCase {
         XCTAssertEqual(shakeAction.protein, 30.0, "Hydrated protein from post_workout_shake PlanItem")
         XCTAssertEqual(shakeAction.kcal, 130.0, "Hydrated kcal from post_workout_shake PlanItem")
     }
+
+    func testSanitizeAndHydrateOverridesHallucinatedCaloriesUsingFoodEstimateValidator() throws {
+        let plan = try loadRealPlan()
+
+        let rawResponse = AICoachResponse(
+            replyGreek: "Κατέγραψα το γεύμα σου.",
+            suggestedActions: [
+                // 1. Known plan item with hallucinated 99,999 kcal -> must snap back to deterministic Plan value
+                AICoachLogAction(
+                    id: "act_hallucinated_plan",
+                    kind: .meal,
+                    itemId: "post_workout_shake",
+                    selectedOptionId: nil,
+                    title: "Post workout shake",
+                    kcal: 99999.0,
+                    protein: 500.0,
+                    carbs: 500.0,
+                    fat: 500.0,
+                    waterMl: nil,
+                    notes: nil
+                ),
+                // 2. Custom meal exceeding 3500 kcal cap -> must clamp to 3500 with warning note
+                AICoachLogAction(
+                    id: "act_hallucinated_custom",
+                    kind: .meal,
+                    itemId: nil,
+                    selectedOptionId: nil,
+                    title: "Giant pizza",
+                    kcal: 15000.0,
+                    protein: 40.0,
+                    carbs: 120.0,
+                    fat: 30.0,
+                    waterMl: nil,
+                    notes: nil
+                )
+            ]
+        )
+
+        let hydrated = AICoachResponseValidator.sanitizeAndHydrate(
+            response: rawResponse,
+            plan: plan,
+            templateKey: "training"
+        )
+
+        let planAction = hydrated.suggestedActions[0]
+        XCTAssertEqual(planAction.kcal, 130.0, "Hallucinated kcal on known plan item must be overridden by deterministic Plan value")
+        XCTAssertEqual(planAction.protein, 30.0)
+
+        let customAction = hydrated.suggestedActions[1]
+        XCTAssertEqual(customAction.kcal, FoodEstimateValidator.maxPlausibleMealCalories, "Custom meal kcal must clamp to plausibility ceiling (3500 kcal)")
+        XCTAssertTrue(customAction.notes?.contains("3500 kcal") == true)
+    }
 }
 
 // MARK: - Mock URLProtocol for BYOK E2E Test
