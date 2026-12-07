@@ -36,6 +36,27 @@ public struct PlanImportSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    // Restore Previous Plan Banner (if backup exists)
+                    if container.previousPlanBackup != nil {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.uturn.backward.circle.fill")
+                                .foregroundStyle(.orange)
+                            Text("Υπάρχει αντίγραφο του προηγούμενου προγράμματος.")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(OrchardColors.text)
+                            Spacer()
+                            Button("Επαναφορά") {
+                                Haptics.selection()
+                                container.restorePreviousPlan()
+                            }
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(.orange)
+                        }
+                        .padding(12)
+                        .background(Color.orange.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
                     // Header Instruction Banner
                     instructionBanner
 
@@ -201,12 +222,11 @@ public struct PlanImportSheet: View {
 
         Task {
             do {
-                let key = KeychainStore.shared.getAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = KeychainStore.shared.getAPIKey(for: .gemini)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard key != nil && !key!.isEmpty else {
                     throw AICoachError.missingAPIKey
                 }
-                let isEnabled = UserDefaults.standard.bool(forKey: "orchard_ai_enabled") || UserDefaults.standard.bool(forKey: "orchard.ai.is_enabled")
-                guard isEnabled else {
+                guard LLMRouter.isAIEnabledInUserDefaults() else {
                     throw AICoachError.aiDisabled
                 }
 
@@ -247,14 +267,15 @@ public struct PlanImportSheet: View {
 
     // MARK: - Preview Diff Section
     private func previewSection(templates: [String: DayTemplate]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let totalItems = templates.values.reduce(0) { $0 + $1.items.count }
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("ΠΡΟΕΠΙΣΚΟΠΗΣΗ & ΔΙΑΦΟΡΕΣ (DIFF)")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .foregroundStyle(.secondary)
                     .tracking(1.0)
                 Spacer()
-                Text("6 Γεύματα Αναγνωρίστηκαν")
+                Text("\(totalItems) Στοιχεία Αναγνωρίστηκαν")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(OrchardColors.leafGreen)
             }
@@ -336,14 +357,7 @@ public struct PlanImportSheet: View {
 
     private func saveParsedPlan() {
         guard let templates = parsedTemplates else { return }
-        for (key, tmpl) in templates {
-            container.plan.templates[key] = tmpl
-        }
-        if container.plan.templates[container.selectedTemplateKey] == nil {
-            container.selectTemplate(key: templates.keys.sorted().first ?? "training")
-        } else {
-            container.refreshSchedule()
-        }
+        container.applyImportedTemplates(templates)
         Haptics.success()
         dismiss()
     }
