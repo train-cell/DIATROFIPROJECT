@@ -257,12 +257,5 @@ public struct MenuOptionPickerSheet: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(isSelected ? OrchardColors.leafGreen.opacity(0.6) : Color.secondary.opacity(0.12), lineWidth: isSelected ? 1.5 : 1)
         )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            Haptics.selection()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                container.selectOption(option, for: event.item)
-            }
-        }
     }
 }

@@ -108,6 +108,7 @@ public struct TodayView: View {
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(OrchardColors.appleRed)
                         }
+                        .accessibilityLabel("Ανανέωση προγράμματος")
                     }
                 }
             }
@@ -229,7 +230,7 @@ public struct TodayView: View {
             HStack(spacing: 6) {
                 habitRing(title: "Διατροφή", isDone: container.appleProgress.progressFraction >= 0.75, color: .green)
                 habitRing(title: waterLabel, isDone: container.waterIntakeMl >= container.targetWaterMl, color: .cyan)
-                habitRing(title: "Ύπνος", isDone: (container.sleepEntries.first?.recoveryScore ?? 85) >= 75, color: .indigo)
+                habitRing(title: "Ύπνος", isDone: (container.sleepEntries.first?.recoveryScore ?? 0) >= 75, color: .indigo)
                 habitRing(title: suppLabel, isDone: suppProgress.isCompleted, color: .purple)
             }
         }
@@ -271,6 +272,8 @@ public struct TodayView: View {
                 }
             )
             .padding(.top, 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Πρόοδος ημερήσιας διατροφής, \(Int(container.appleProgress.progressFraction * 100)) τοις εκατό, \(container.appleProgress.eatenCount) από \(container.appleProgress.totalCount) γεύματα")
 
             // Progress Summary Text
             if container.appleProgress.totalPlannedKcal > 0 {
@@ -404,6 +407,7 @@ public struct TodayView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Μηδενισμός νερού")
                 }
             }
             .padding(.top, 4)
@@ -442,107 +446,138 @@ public struct TodayView: View {
 
     // MARK: - 4. Sleep & Recovery Quick Card Section
     private var sleepRecoveryCardSection: some View {
-        let sleep = container.sleepEntries.first ?? SleepEntry(
-            date: Date(),
-            rating: 4,
-            tags: ["Ξεκούραστος"],
-            asleepMinutes: 445,
-            deepSleepMinutes: 85,
-            remSleepMinutes: 105,
-            coreSleepMinutes: 255,
-            awakeMinutes: 30,
-            inBedMinutes: 475,
-            hrvMs: 68.0,
-            restingHeartRateBpm: 52.0
-        )
-
-        let totalAsleep = sleep.asleepMinutes ?? 445
-        let asleepHours = totalAsleep / 60
-        let asleepRemainingMinutes = totalAsleep % 60
-        let deepMin = sleep.deepSleepMinutes ?? 85
-        let remMin = sleep.remSleepMinutes ?? 105
-        let hrvVal = Int(round(sleep.hrvMs ?? 68.0))
-        let rhrVal = Int(round(sleep.restingHeartRateBpm ?? 52.0))
+        let sleep = container.sleepEntries.first
 
         return Button {
             Haptics.selection()
             showSleepSheet = true
         } label: {
-            HStack(spacing: 14) {
-                // Mini Score Ring
-                ZStack {
-                    Circle()
-                        .stroke(Color.indigo.opacity(0.2), lineWidth: 6)
-                        .frame(width: 54, height: 54)
+            if let sleep = sleep, let totalAsleep = sleep.asleepMinutes {
+                let asleepHours = totalAsleep / 60
+                let asleepRemainingMinutes = totalAsleep % 60
+                let deepMin = sleep.deepSleepMinutes ?? 0
+                let remMin = sleep.remSleepMinutes ?? 0
+                let hrvVal = sleep.hrvMs.map { Int(round($0)) }
+                let rhrVal = sleep.restingHeartRateBpm.map { Int(round($0)) }
 
-                    Circle()
-                        .trim(from: 0.0, to: CGFloat(sleep.recoveryScore) / 100.0)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color.cyan, Color.indigo, Color.purple],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            style: StrokeStyle(lineWidth: 6, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 54, height: 54)
-                        .animation(.spring(response: 0.55, dampingFraction: 0.75), value: sleep.recoveryScore)
+                HStack(spacing: 14) {
+                    // Mini Score Ring
+                    ZStack {
+                        Circle()
+                            .stroke(Color.indigo.opacity(0.2), lineWidth: 6)
+                            .frame(width: 54, height: 54)
 
-                    Text("\(sleep.recoveryScore)%")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(OrchardColors.text)
+                        Circle()
+                            .trim(from: 0.0, to: CGFloat(sleep.recoveryScore) / 100.0)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [Color.cyan, Color.indigo, Color.purple],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                style: StrokeStyle(lineWidth: 6, lineCap: .round)
+                            )
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 54, height: 54)
+                            .animation(.spring(response: 0.55, dampingFraction: 0.75), value: sleep.recoveryScore)
+
+                        Text("\(sleep.recoveryScore)%")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(OrchardColors.text)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("ΑΠΟΚΑΤΑΣΤΑΣΗ & ΥΠΝΟΣ")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                                .tracking(0.8)
+
+                            Text("AutoSleep / Bevel")
+                                .font(.system(size: 8, weight: .bold, design: .rounded))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.indigo.opacity(0.15))
+                                .foregroundStyle(Color.indigo)
+                                .clipShape(Capsule())
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("\(asleepHours)ω \(asleepRemainingMinutes)λ")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(OrchardColors.text)
+
+                            Text("•")
+                                .foregroundStyle(.secondary)
+
+                            Text("Deep \(deepMin)λ")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color.purple)
+
+                            Text("REM \(remMin)λ")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color.cyan)
+
+                            if let hrv = hrvVal {
+                                Text("HRV \(hrv)ms")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(Color.green)
+                            }
+                        }
+
+                        let rhrText = rhrVal.map { "RHR: \($0) bpm • " } ?? ""
+                        Text("\(rhrText)\(sleep.recoveryScore)% Readiness • Πλήρες Hypnogram ➔")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(Color.indigo)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+
+                    Spacer()
                 }
+                .padding(14)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .stroke(Color.indigo.opacity(0.2), lineWidth: 6)
+                            .frame(width: 54, height: 54)
+                        Image(systemName: "moon.stars.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Color.indigo)
+                    }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("ΑΠΟΚΑΤΑΣΤΑΣΗ & ΥΠΝΟΣ")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundStyle(.secondary)
                             .tracking(0.8)
 
-                        Text("AutoSleep / Bevel")
-                            .font(.system(size: 8, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.indigo.opacity(0.15))
-                            .foregroundStyle(Color.indigo)
-                            .clipShape(Capsule())
+                        if let rated = sleep {
+                            Text("Πρωινή αξιολόγηση: ★ \(rated.rating)/5")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(OrchardColors.text)
+                            Text("Αναμονή Apple Watch Ultra 3 • Πάτα για επεξεργασία ➔")
+                                .font(.system(size: 10, design: .rounded))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Αναμονή συγχρονισμού Apple Watch Ultra 3")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(OrchardColors.text)
+                            Text("Πάτα για πρωινή αξιολόγηση ύπνου & HealthKit ➔")
+                                .font(.system(size: 10, design: .rounded))
+                                .foregroundStyle(Color.indigo)
+                        }
                     }
 
-                    HStack(spacing: 6) {
-                        Text("\(asleepHours)ω \(asleepRemainingMinutes)λ")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(OrchardColors.text)
-
-                        Text("•")
-                            .foregroundStyle(.secondary)
-
-                        Text("Deep \(deepMin)λ")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.purple)
-
-                        Text("REM \(remMin)λ")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.cyan)
-
-                        Text("HRV \(hrvVal)ms")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.green)
-                    }
-
-                    Text("RHR: \(rhrVal) bpm • \(sleep.recoveryScore)% Readiness • Πλήρες Hypnogram ➔")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(Color.indigo)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                    Spacer()
                 }
-
-                Spacer()
+                .padding(14)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
-            .padding(14)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1171,6 +1206,7 @@ public struct TodayView: View {
                                     .clipShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Αναίρεση καταγραφής \(event.item.title)")
                         }
                     } else if isSupplement {
                         Button {
