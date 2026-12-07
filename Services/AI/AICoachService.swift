@@ -45,7 +45,7 @@ public final class AICoachService: @unchecked Sendable {
                 let trimmed = explicit.trimmingCharacters(in: .whitespacesAndNewlines)
                 return trimmed.isEmpty ? nil : trimmed
             }
-            let stored = KeychainStore.shared.getAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stored = KeychainStore.shared.getAPIKey(for: .gemini)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return (stored != nil && !stored!.isEmpty) ? stored : nil
         }()
 
@@ -133,7 +133,7 @@ public final class AICoachService: @unchecked Sendable {
             throw AICoachError.aiDisabled
         }
         if requiresAPIKey {
-            let key = explicitAPIKey ?? KeychainStore.shared.getAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = explicitAPIKey ?? KeychainStore.shared.getAPIKey(for: .gemini)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if key == nil || key!.isEmpty {
                 throw AICoachError.missingAPIKey
             }

@@ -24,19 +24,24 @@ public final class LLMRouter: @unchecked Sendable {
         self.isEnabledOverride = isEnabled
     }
 
+    /// Single source of truth for reading the AI kill-switch from UserDefaults.
+    /// Defaults to `true` unless explicitly disabled.
+    public static func isAIEnabledInUserDefaults(_ defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: "orchard_ai_enabled") != nil {
+            return defaults.bool(forKey: "orchard_ai_enabled")
+        }
+        if defaults.object(forKey: "orchard.ai.is_enabled") != nil {
+            return defaults.bool(forKey: "orchard.ai.is_enabled")
+        }
+        return true
+    }
+
     /// True if the user has enabled AI features (respects settings kill-switch).
     public var isEnabled: Bool {
         if let explicit = isEnabledOverride {
             return explicit
         }
-        // Defaults to true unless explicitly disabled in UserDefaults (SettingsView or legacy)
-        if UserDefaults.standard.object(forKey: "orchard_ai_enabled") != nil {
-            return UserDefaults.standard.bool(forKey: "orchard_ai_enabled")
-        }
-        if UserDefaults.standard.object(forKey: "orchard.ai.is_enabled") != nil {
-            return UserDefaults.standard.bool(forKey: "orchard.ai.is_enabled")
-        }
-        return true
+        return Self.isAIEnabledInUserDefaults()
     }
 
     /// Selects the highest-priority active provider.
