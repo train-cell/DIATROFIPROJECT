@@ -7,6 +7,7 @@ import OrchardDomain
 /// Comprehensive Sleep Architecture & Recovery View inspired by AutoSleep, Bevel, and Apple Sleep.
 /// Visualizes deep sleep, REM, core sleep, sleep efficiency, and recovery score from Apple Watch Ultra.
 public struct SleepDetailView: View {
+    @EnvironmentObject private var container: AppContainer
     @Environment(\.dismiss) private var dismiss
     public let sleepEntry: SleepEntry?
 
@@ -24,25 +25,31 @@ public struct SleepDetailView: View {
         _selectedTags = State(initialValue: Set(sleepEntry?.tags ?? []))
     }
 
+    /// True only when real HealthKit / Apple Watch biometric sleep stages are present.
+    private var hasWatchBiometrics: Bool {
+        guard let existing = sleepEntry else { return false }
+        return existing.asleepMinutes != nil || existing.hrvMs != nil || existing.restingHeartRateBpm != nil
+    }
+
     private var activeEntry: SleepEntry {
         if var existing = sleepEntry {
             existing.rating = subjectiveRating
             existing.tags = Array(selectedTags)
             return existing
         }
-        // Realistic default sample if no Apple Watch entry yet today
+        // Honest empty biometric entry (no fake Apple Watch numbers) carrying user's subjective rating/tags
         return SleepEntry(
             date: Date(),
             rating: subjectiveRating,
-            tags: Array(selectedTags),
-            asleepMinutes: 445,       // 7h 25m
-            deepSleepMinutes: 85,     // 1h 25m (19%)
-            remSleepMinutes: 105,     // 1h 45m (24%)
-            coreSleepMinutes: 255,    // 4h 15m (57%)
-            awakeMinutes: 30,         // 30m
-            inBedMinutes: 475,        // 7h 55m
-            hrvMs: 68.0,              // 68 ms (Apple Watch Ultra SDNN)
-            restingHeartRateBpm: 52.0 // 52 bpm
+            tags: Array(selectedTags)
+        )
+    }
+
+    private func persistFeedback() {
+        container.saveSleepFeedback(
+            for: sleepEntry?.date ?? Date(),
+            rating: subjectiveRating,
+            tags: Array(selectedTags).sorted()
         )
     }
 
@@ -56,14 +63,18 @@ public struct SleepDetailView: View {
                     // 2. Apple Watch Ultra 3 Sync Badge
                     watchSyncBadge
 
-                    // 3. Biometric Autonomic Nervous System & HRV Section
-                    hrvAndRestingHeartRateSection
+                    if hasWatchBiometrics {
+                        // 3. Biometric Autonomic Nervous System & HRV Section
+                        hrvAndRestingHeartRateSection
 
-                    // 4. Sleep Architecture Hypnogram (AutoSleep / Apple Sleep)
-                    hypnogramSection
+                        // 4. Sleep Architecture Hypnogram (AutoSleep / Apple Sleep)
+                        hypnogramSection
 
-                    // 5. Metric Tiles Grid (Efficiency, Restorative, Debt)
-                    metricsGridSection
+                        // 5. Metric Tiles Grid (Efficiency, Restorative, Debt)
+                        metricsGridSection
+                    } else {
+                        noWatchDataBanner
+                    }
 
                     // 6. Subjective Rating & Morning Tags
                     subjectiveRatingSection
@@ -76,10 +87,12 @@ public struct SleepDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Τέλος") {
+                    Button("Αποθήκευση") {
+                        persistFeedback()
+                        Haptics.success()
                         dismiss()
                     }
-                    .font(.system(.body, design: .rounded))
+                    .font(.system(.body, design: .rounded).weight(.semibold))
                     .foregroundStyle(OrchardColors.appleRed)
                 }
             }
@@ -150,7 +163,7 @@ public struct SleepDetailView: View {
     private var watchSyncBadge: some View {
         HStack(spacing: 8) {
             Image(systemName: "applewatch.radiowaves.left.and.right")
-                .foregroundStyle(Color.cyan)
+                .foregroundStyle(hasWatchBiometrics ? Color.cyan : Color.secondary)
                 .font(.system(size: 14))
 
             Text("Συγχρονισμός Apple Watch Ultra 3")
@@ -159,18 +172,34 @@ public struct SleepDetailView: View {
 
             Spacer()
 
-            Text("Live Data")
+            Text(hasWatchBiometrics ? "Live Data" : "Αναμονή")
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Color.cyan.opacity(0.15))
-                .foregroundStyle(Color.cyan)
+                .background((hasWatchBiometrics ? Color.cyan : Color.orange).opacity(0.15))
+                .foregroundStyle(hasWatchBiometrics ? Color.cyan : Color.orange)
                 .clipShape(Capsule())
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var noWatchDataBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Δεν υπάρχουν ακόμη σημερινά δεδομένα ύπνου από το Apple Health", systemImage: "moon.zzz")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(OrchardColors.text)
+
+            Text("Μόλις συγχρονιστεί ο ύπνος από το Apple Watch Ultra 3, θα εμφανιστούν αυτόματα τα στάδια (Deep, REM, Core), το HRV και οι σφυγμοί ηρεμίας. Μπορείς ήδη να αποθηκεύσεις την πρωινή σου αξιολόγηση παρακάτω.")
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     // MARK: - 3. Biometric Autonomic Nervous System & HRV Section
@@ -427,12 +456,15 @@ public struct SleepDetailView: View {
                     Button {
                         Haptics.selection()
                         subjectiveRating = star
+                        persistFeedback()
                     } label: {
                         Image(systemName: star <= subjectiveRating ? "star.fill" : "star")
                             .font(.system(size: 28))
                             .foregroundStyle(star <= subjectiveRating ? Color.yellow : Color.secondary.opacity(0.3))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Βαθμολογία ύπνου \(star) από 5")
+                    .accessibilityAddTraits(star == subjectiveRating ? .isSelected : [])
                 }
             }
             .frame(maxWidth: .infinity)
@@ -453,6 +485,7 @@ public struct SleepDetailView: View {
                         } else {
                             selectedTags.insert(tag)
                         }
+                        persistFeedback()
                     } label: {
                         Text(tag)
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
