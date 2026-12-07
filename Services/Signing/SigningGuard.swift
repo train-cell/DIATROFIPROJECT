@@ -1,8 +1,6 @@
 import Foundation
 #if canImport(OrchardDomain)
-#if canImport(OrchardDomain)
 import OrchardDomain
-#endif
 #endif
 
 /// Warning level for developer signing certificate expiration.
@@ -21,6 +19,7 @@ public struct SigningGuard: Sendable {
     public static let alert2hIdentifier = "signing.expiry.2h"
 
     public let expirationDate: Date
+    public let hasEmbeddedProvisioningProfile: Bool
     private let referenceDate: Date
 
     public init(
@@ -32,6 +31,7 @@ public struct SigningGuard: Sendable {
 
         if let custom = customExpirationDate {
             self.expirationDate = custom
+            self.hasEmbeddedProvisioningProfile = true
             return
         }
 
@@ -40,9 +40,11 @@ public struct SigningGuard: Sendable {
            let data = try? Data(contentsOf: URL(fileURLWithPath: validPath)),
            let parsedExpiry = Self.parseExpirationDate(from: data) {
             self.expirationDate = parsedExpiry
+            self.hasEmbeddedProvisioningProfile = true
         } else {
             // Fallback: 7 days from reference date (personal Apple ID certificate lifetime)
             self.expirationDate = referenceDate.addingTimeInterval(7 * 86400)
+            self.hasEmbeddedProvisioningProfile = false
         }
     }
 
