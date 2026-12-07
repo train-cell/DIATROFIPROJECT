@@ -60,6 +60,13 @@ public protocol HealthStoreProtocol: Sendable {
 
     /// Deletes the dietary log corresponding to the specified LogEntry UUID (Undo functionality).
     func deleteDietaryLog(for entryId: UUID) async throws
+
+    /// Writes a water hydration entry (in milliliters) to Apple Health with an idempotent sync identifier.
+    @discardableResult
+    func writeWaterLog(ml: Double, date: Date, syncIdentifier: String) async throws -> String
+
+    /// Deletes a water hydration entry matching the sync identifier from Apple Health (Undo functionality).
+    func deleteWaterLog(syncIdentifier: String) async throws
 }
 
 extension HealthStoreProtocol {
@@ -78,6 +85,13 @@ extension HealthStoreProtocol {
     public func deleteDietaryLog(for entryId: UUID) async throws {
         try await deleteDietaryLog(syncIdentifier: "orchard.\(entryId.uuidString)")
     }
+
+    @discardableResult
+    public func writeWaterLog(ml: Double, date: Date = Date(), syncIdentifier: String = "orchard.water.\(UUID().uuidString)") async throws -> String {
+        return syncIdentifier
+    }
+
+    public func deleteWaterLog(syncIdentifier: String) async throws {}
 }
 
 // MARK: - Fake Health Store (In-Memory for Previews & Unit Tests)
@@ -121,6 +135,7 @@ public actor FakeHealthStore: HealthStoreProtocol {
     public var shouldFailAuthorization: Bool
 
     public private(set) var savedSamples: [FakeDietarySample]
+    public private(set) var savedWaterSamples: [String: Double] = [:]
     public var mockWorkouts: [TrainingSession]
     public var mockEnergyBurned: EnergyBurned
     public var mockEnergyBurnedByDate: [Date: EnergyBurned]
@@ -253,6 +268,18 @@ public actor FakeHealthStore: HealthStoreProtocol {
     public func deleteDietaryLog(for entryId: UUID) async throws {
         try await deleteDietaryLog(syncIdentifier: "orchard.\(entryId.uuidString)")
     }
+
+    @discardableResult
+    public func writeWaterLog(ml: Double, date: Date = Date(), syncIdentifier: String) async throws -> String {
+        guard isAuthorized else { throw HealthStoreError.notAuthorized }
+        guard ml > 0 else { return syncIdentifier }
+        savedWaterSamples[syncIdentifier] = ml
+        return syncIdentifier
+    }
+
+    public func deleteWaterLog(syncIdentifier: String) async throws {
+        savedWaterSamples.removeValue(forKey: syncIdentifier)
+    }
 }
 
 // MARK: - Production HealthKit Store
@@ -289,14 +316,17 @@ public final class HealthKitStore: HealthStoreProtocol, @unchecked Sendable {
         let hrvType = HKQuantityType.quantityType(forIdentifier: .heartRateVariabilitySDNN)
         let restingHeartRateType = HKQuantityType.quantityType(forIdentifier: .restingHeartRate)
 
-        // Write types: Dietary nutrition only.
+        // Write types: Dietary nutrition & hydration only.
         // NOTE: Orchard NEVER writes activeEnergyBurned. This prevents double-counting Apple Watch activity.
-        let typesToShare: Set<HKSampleType> = [
+        var typesToShare: Set<HKSampleType> = [
             dietaryEnergyType,
             proteinType,
             carbsType,
             fatType
         ]
+        if let waterType = HKQuantityType.quantityType(forIdentifier: .dietaryWater) {
+            typesToShare.insert(waterType)
+        }
 
         // Read types: Workouts, burned energy, sleep analysis, HRV, and resting heart rate.
         var typesToRead: Set<HKObjectType> = [
@@ -640,6 +670,49 @@ public final class HealthKitStore: HealthStoreProtocol, @unchecked Sendable {
             if !samples.isEmpty {
                 try await deleteSamples(samples)
             }
+        }
+    }
+
+    @discardableResult
+    public func writeWaterLog(ml: Double, date: Date = Date(), syncIdentifier: String) async throws -> String {
+        guard HKHealthStore.isHealthDataAvailable() else {
+            throw HealthStoreError.healthDataUnavailable
+        }
+        guard ml > 0, let waterType = HKQuantityType.quantityType(forIdentifier: .dietaryWater) else {
+            return syncIdentifier
+        }
+
+        // Idempotency: replace any existing water sample with the same sync identifier
+        try await deleteWaterLog(syncIdentifier: syncIdentifier)
+
+        let quantity = HKQuantity(unit: .literUnit(with: .milli), doubleValue: ml)
+        let metadata: [String: Any] = [
+            HKMetadataKeySyncIdentifier: syncIdentifier,
+            HKMetadataKeySyncVersion: 1
+        ]
+        let sample = HKQuantitySample(type: waterType, quantity: quantity, start: date, end: date, metadata: metadata)
+
+        return try await withCheckedThrowingContinuation { continuation in
+            healthStore.save(sample) { _, error in
+                if let error = error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: syncIdentifier)
+                }
+            }
+        }
+    }
+
+    public func deleteWaterLog(syncIdentifier: String) async throws {
+        guard HKHealthStore.isHealthDataAvailable(),
+              let waterType = HKQuantityType.quantityType(forIdentifier: .dietaryWater) else {
+            return
+        }
+
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, operatorType: .equalTo, value: syncIdentifier)
+        let samples = try await querySamples(for: waterType, predicate: predicate)
+        if !samples.isEmpty {
+            try await deleteSamples(samples)
         }
     }
 
