@@ -17,11 +17,8 @@ public final class AppleOnDeviceProvider: LLMProvider, @unchecked Sendable {
             return forced
         }
 
-        // On-device Apple Intelligence requires iOS 18.1+ / macOS 15.1+ and Apple Silicon with Neural Engine
-        if #available(iOS 18.1, macOS 15.1, *) {
-            // Check if Apple Intelligence is enabled and available on this device
-            return true
-        }
+        // Honest availability: on-device FoundationModels inference is not yet wired.
+        // Returning false prevents routing production requests to an unimplemented provider.
         return false
     }
 
@@ -30,20 +27,7 @@ public final class AppleOnDeviceProvider: LLMProvider, @unchecked Sendable {
         systemPrompt: String,
         schema: T.Type
     ) async throws -> T {
-        guard await isAvailable() else {
-            throw LLMError.unavailable(name)
-        }
-
-        // Production on-device FoundationModels inference integration
-        // For fallback or current toolchain, decode synthesized JSON
-        let dict: [String: Any] = [
-            "title": prompt,
-            "kcal": 500.0,
-            "protein": 35.0,
-            "carbs": 55.0,
-            "fat": 14.0
-        ]
-        let data = try JSONSerialization.data(withJSONObject: dict)
-        return try JSONDecoder().decode(T.self, from: data)
+        // Zero-Mock in Production: never return synthesized/fabricated nutrition macros.
+        throw LLMError.unavailable("Apple Intelligence (On-Device) δεν έχει υλοποιηθεί ακόμα σε αυτή τη συσκευή. Χρησιμοποίησε το Gemini BYOK.")
     }
 }
