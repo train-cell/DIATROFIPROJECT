@@ -571,20 +571,31 @@ public struct LogView: View {
         .opacity((title.trimmingCharacters(in: .whitespaces).isEmpty && selectedEventId == nil) ? 0.6 : 1.0)
     }
 
+    private func parseLocaleDouble(_ raw: String) -> Double? {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard !normalized.isEmpty else { return nil }
+        return Double(normalized)
+    }
+
     private func submitLog() {
         Haptics.success()
 
-        let kcal = Double(kcalString)
-        let protein = Double(proteinString)
-        let carbs = Double(carbsString)
-        let fat = Double(fatString)
+        let kcal = parseLocaleDouble(kcalString)
+        let protein = parseLocaleDouble(proteinString)
+        let carbs = parseLocaleDouble(carbsString)
+        let fat = parseLocaleDouble(fatString)
 
         if let selectedId = selectedEventId,
            let event = container.resolvedEvents.first(where: { $0.id == selectedId }) {
             container.logMeal(
                 event: event,
                 status: .done,
-                kcal: kcal ?? event.item.kcal
+                kcal: kcal ?? event.item.kcal,
+                protein: protein,
+                carbs: carbs,
+                fat: fat
             )
         } else {
             let finalTitle = title.trimmingCharacters(in: .whitespaces).isEmpty ? category.rawValue : title
@@ -698,6 +709,7 @@ public struct LogView: View {
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Διαγραφή καταγραφής \(entry.note ?? entry.itemId)")
         }
         .padding(12)
         .background(
