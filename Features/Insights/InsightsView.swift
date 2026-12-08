@@ -47,6 +47,8 @@ public struct InsightsView: View {
     @EnvironmentObject private var container: AppContainer
     @State private var showOrchardSheet: Bool = false
     @State private var showSleepDetailSheet: Bool = false
+    @State private var showAddWeightAlert: Bool = false
+    @State private var weightInputText: String = ""
 
     public init() {}
 
@@ -58,7 +60,7 @@ public struct InsightsView: View {
         formatter.locale = Locale(identifier: "el_GR")
         formatter.dateFormat = "d/M"
 
-        // Build 14 days up to today using real logged data and plan
+        // Build 14 days up to today using REAL persisted logs only (zero fabricated cyclic data)
         var items: [DailyBalanceItem] = []
         for offset in (0..<14).reversed() {
             guard let dayDate = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
@@ -67,22 +69,18 @@ public struct InsightsView: View {
             let balance: Double
             if offset == 0 {
                 // Today's real balance from calorie engine
-                balance = container.energyBalance?.balanceNow ?? (container.appleProgress.totalEatenKcal - 1800)
+                balance = container.energyBalance?.balanceNow ?? 0.0
             } else {
-                // Calculate from logs on that day or deterministic realistic data
-                let dayLogs = container.logEntries.filter { calendar.isDate($0.timestamp, inSameDayAs: dayDate) }
+                let dayLogs = container.persistedLogEntries(for: dayDate).filter { $0.status == .done }
                 let eaten = dayLogs.reduce(0.0) { $0 + ($1.kcal ?? 0.0) }
                 if eaten > 0 {
-                    balance = eaten - 2100.0
+                    let dateKey = AppContainer.dateKey(for: dayDate)
+                    let templateKey = container.selectedTemplatesByDate[dateKey] ?? container.plan.templateKey(for: dayDate) ?? "training"
+                    let planned = container.plan.templates[templateKey]?.items.filter { $0.type == .meal }.reduce(0.0) { $0 + ($1.kcal ?? 0.0) } ?? 2100.0
+                    let target = planned > 0 ? planned : 2100.0
+                    balance = eaten - target
                 } else {
-                    // Cyclic realistic pattern matching user plan
-                    let dayMod = (calendar.component(.day, from: dayDate) % 4)
-                    switch dayMod {
-                    case 0: balance = 60.0    // Balanced
-                    case 1: balance = 240.0   // Surplus
-                    case 2: balance = -190.0  // Deficit
-                    default: balance = -40.0  // Balanced
-                    }
+                    balance = 0.0
                 }
             }
             items.append(DailyBalanceItem(date: dayDate, label: label, balanceKcal: balance))
@@ -98,24 +96,17 @@ public struct InsightsView: View {
         formatter.locale = Locale(identifier: "el_GR")
         formatter.dateFormat = "E d"
 
+        // Only include days with actual synced/logged sleep entries (zero fabricated numbers)
         var items: [DailySleepItem] = []
         for offset in (0..<7).reversed() {
             guard let dayDate = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
             let label = offset == 0 ? "Σήμερα" : formatter.string(from: dayDate)
 
-            // Look up any sleep entry in container
-            let duration: Double
-            let rating: Double
             if let entry = container.sleepEntries.first(where: { calendar.isDate($0.date, inSameDayAs: dayDate) }) {
-                duration = Double(entry.asleepMinutes ?? 450) / 60.0
-                rating = Double(entry.rating)
-            } else {
-                // Default realistic pattern (7.0 - 8.5 hours, ratings 3.5 - 5.0)
-                let dayNum = calendar.component(.day, from: dayDate)
-                duration = 6.8 + Double(dayNum % 3) * 0.7
-                rating = 3.5 + Double(dayNum % 3) * 0.7
+                let duration = Double(entry.asleepMinutes ?? 0) / 60.0
+                let rating = Double(entry.rating)
+                items.append(DailySleepItem(date: dayDate, label: label, durationHours: duration, rating: rating))
             }
-            items.append(DailySleepItem(date: dayDate, label: label, durationHours: duration, rating: rating))
         }
         return items
     }
@@ -130,14 +121,16 @@ public struct InsightsView: View {
             mealAdherencePercentage: container.appleProgress.totalCount > 0
                 ? (Double(container.appleProgress.eatenCount) / Double(container.appleProgress.totalCount) * 100.0)
                 : 100.0,
-            totalPlannedSupplements: 2,
-            completedSupplements: 2,
-            supplementAdherencePercentage: 100.0,
+            totalPlannedSupplements: container.supplementProgress.total,
+            completedSupplements: container.supplementProgress.completed,
+            supplementAdherencePercentage: container.supplementProgress.total > 0
+                ? (Double(container.supplementProgress.completed) / Double(container.supplementProgress.total) * 100.0)
+                : 100.0,
             averageDailyCalorieBalance: container.energyBalance?.balanceNow ?? 0.0,
-            trainingDaysAverageSleepMinutes: 470,
-            trainingDaysAverageRating: 4.4,
-            restDaysAverageSleepMinutes: 420,
-            restDaysAverageRating: 3.8
+            trainingDaysAverageSleepMinutes: 0,
+            trainingDaysAverageRating: 0,
+            restDaysAverageSleepMinutes: 0,
+            restDaysAverageRating: 0
         )
     }
 
@@ -189,6 +182,23 @@ public struct InsightsView: View {
             }
             .sheet(isPresented: $showSleepDetailSheet) {
                 SleepDetailView(sleepEntry: container.sleepEntries.first)
+            }
+            .alert("Καταγραφή Βάρους (kg)", isPresented: $showAddWeightAlert) {
+                TextField("π.χ. 81,2", text: $weightInputText)
+                    .keyboardType(.decimalPad)
+                Button("Ακύρωση", role: .cancel) {
+                    weightInputText = ""
+                }
+                Button("Αποθήκευση") {
+                    let normalized = weightInputText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+                    if let kg = Double(normalized) {
+                        container.addWeightLog(weightKg: kg)
+                        Haptics.success()
+                    }
+                    weightInputText = ""
+                }
+            } message: {
+                Text("Εισήγαγε το πρωινό σου βάρος σε κιλά για τον υπολογισμό TDEE και EMA trend.")
             }
         }
     }
@@ -427,35 +437,49 @@ public struct InsightsView: View {
             .padding(.top, -4)
 
             // Swift Chart: Sleep hours as bars, rating as line
-            Chart {
-                ForEach(sleepHistory) { item in
-                    BarMark(
-                        x: .value("Ημέρα", item.label),
-                        y: .value("Ώρες", item.durationHours)
-                    )
-                    .foregroundStyle(Color.indigo.opacity(0.75))
-                    .cornerRadius(4)
-
-                    LineMark(
-                        x: .value("Ημέρα", item.label),
-                        y: .value("Ώρες", item.rating * 1.8) // Scaled visually for 1-5 rating across 0-10h axis
-                    )
-                    .foregroundStyle(Color(red: 0.95, green: 0.70, blue: 0.10))
-                    .lineStyle(StrokeStyle(lineWidth: 2.5))
-
-                    PointMark(
-                        x: .value("Ημέρα", item.label),
-                        y: .value("Ώρες", item.rating * 1.8)
-                    )
-                    .foregroundStyle(Color(red: 0.95, green: 0.70, blue: 0.10))
+            if sleepHistory.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "moon.zzz")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.secondary)
+                    Text("Δεν υπάρχουν ακόμη καταγραφές ύπνου τις τελευταίες 7 ημέρες.")
+                        .font(.system(size: 12, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
-            }
-            .frame(height: 180)
-            .chartYAxis {
-                AxisMarks(position: .leading) { value in
-                    AxisGridLine()
-                    if let hours = value.as(Double.self) {
-                        AxisValueLabel("\(Int(hours))ω")
+                .frame(maxWidth: .infinity)
+                .frame(height: 110)
+            } else {
+                Chart {
+                    ForEach(sleepHistory) { item in
+                        BarMark(
+                            x: .value("Ημέρα", item.label),
+                            y: .value("Ώρες", item.durationHours)
+                        )
+                        .foregroundStyle(Color.indigo.opacity(0.75))
+                        .cornerRadius(4)
+
+                        LineMark(
+                            x: .value("Ημέρα", item.label),
+                            y: .value("Ώρες", item.rating * 1.8) // Scaled visually for 1-5 rating across 0-10h axis
+                        )
+                        .foregroundStyle(Color(red: 0.95, green: 0.70, blue: 0.10))
+                        .lineStyle(StrokeStyle(lineWidth: 2.5))
+
+                        PointMark(
+                            x: .value("Ημέρα", item.label),
+                            y: .value("Ώρες", item.rating * 1.8)
+                        )
+                        .foregroundStyle(Color(red: 0.95, green: 0.70, blue: 0.10))
+                    }
+                }
+                .frame(height: 180)
+                .chartYAxis {
+                    AxisMarks(position: .leading) { value in
+                        AxisGridLine()
+                        if let hours = value.as(Double.self) {
+                            AxisValueLabel("\(Int(hours))ω")
+                        }
                     }
                 }
             }
@@ -533,45 +557,60 @@ public struct InsightsView: View {
 
                 Spacer()
 
-                Text("MacroFactor Algorithm")
-                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.orange.opacity(0.15))
-                    .foregroundStyle(.orange)
+                Button {
+                    Haptics.selection()
+                    showAddWeightAlert = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus")
+                        Text("Βάρος")
+                    }
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.purple.opacity(0.15))
+                    .foregroundStyle(.purple)
                     .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
 
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(Int(tdee.estimatedTdeeKcal)) kcal")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundStyle(OrchardColors.text)
-                    Text("Ενεργό TDEE")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
+            if container.weightLogs.count < 3 {
+                Text("Καταχωρίσεις βάρους: \(container.weightLogs.count)/3 — Χρειάζονται τουλάχιστον 3 ζυγίσεις για ακριβή υπολογισμό TDEE & Trend Weight.")
+                    .font(.system(size: 12, design: .rounded))
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(Int(tdee.estimatedTdeeKcal)) kcal")
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundStyle(OrchardColors.text)
+                        Text("Ενεργό TDEE")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
 
-                Spacer()
+                    Spacer()
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(format: "%.1f kg", tdee.currentTrendWeightKg))
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundStyle(.purple)
-                    Text("Trend Weight (EMA)")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: "%.1f kg", tdee.currentTrendWeightKg))
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundStyle(.purple)
+                        Text("Trend Weight (EMA)")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
 
-                Spacer()
+                    Spacer()
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(String(format: "%+.2f kg", tdee.weightChangePerWeekKg))
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(tdee.weightChangePerWeekKg < 0 ? .green : .red)
-                    Text("Ρυθμός / Εβδομάδα")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(String(format: "%+.2f kg", tdee.weightChangePerWeekKg))
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .foregroundStyle(tdee.weightChangePerWeekKg < 0 ? .green : .red)
+                        Text("Ρυθμός / Εβδομάδα")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }

@@ -140,11 +140,19 @@ public struct RecipeBuilderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var recipeTitle: String = "Ομελέτα Βρώμης (Βρώμη + Πρωτεΐνη AFTER)"
     @State private var servings: Int = 1
-    @State private var ingredients: [RecipeIngredient] = [
-        RecipeIngredient.fromStaple(item: StapleFoodLibrary.lookup(barcode: "5201001000108")!, grams: 80.0), // Oats
-        RecipeIngredient.fromStaple(item: StapleFoodLibrary.lookup(barcode: "5201001000125") ?? StapleFoodLibrary.lookup(barcode: "5201001000104")!, grams: 30.0), // Protein AFTER
-        RecipeIngredient.fromStaple(item: StapleFoodLibrary.lookup(barcode: "5201001000113")!, grams: 20.0)  // PB
-    ]
+    @State private var ingredients: [RecipeIngredient] = {
+        let defaults: [(barcode: String, fallbackBarcode: String?, grams: Double)] = [
+            ("5201001000108", nil, 80.0),          // Oats
+            ("5201001000125", "5201001000104", 30.0), // Protein AFTER / Whey
+            ("5201001000113", nil, 20.0)           // Peanut butter
+        ]
+        return defaults.compactMap { entry in
+            let item = StapleFoodLibrary.lookup(barcode: entry.barcode)
+                ?? entry.fallbackBarcode.flatMap { StapleFoodLibrary.lookup(barcode: $0) }
+            guard let found = item else { return nil }
+            return RecipeIngredient.fromStaple(item: found, grams: entry.grams)
+        }
+    }()
 
     public var onSave: (CustomRecipe) -> Void
 
@@ -378,6 +386,23 @@ public struct DigestiveWellnessSheet: View {
                             }
                             .buttonStyle(.plain)
                         }
+                    }
+                    .padding(14)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    // Notes
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ΣΗΜΕΙΩΣΕΙΣ (ΠΡΟΑΙΡΕΤΙΚΟ)")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .tracking(0.8)
+
+                        TextField("π.χ. ελαφρύ αίσθημα μετά το προ-προπονητικό...", text: $note)
+                            .font(.system(size: 13, design: .rounded))
+                            .padding(10)
+                            .background(Color.secondary.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .padding(14)
                     .background(Color(uiColor: .secondarySystemGroupedBackground))

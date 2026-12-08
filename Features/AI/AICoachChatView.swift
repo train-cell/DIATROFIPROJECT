@@ -15,6 +15,7 @@ public struct AICoachChatView: View {
     @State private var inputText: String = ""
     @State private var isLoading: Bool = false
     @State private var errorMessage: String? = nil
+    @State private var hasApiKey: Bool = false
 
     private let starterPrompts: [String] = [
         "Τι να φάω τώρα πριν την προπόνηση;",
@@ -104,18 +105,20 @@ public struct AICoachChatView: View {
                                 .font(.system(size: 14))
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel("Εκκαθάριση συνομιλίας AI")
                     }
                 }
+            }
+            .onAppear {
+                let key = KeychainStore.shared.getAPIKey(for: .gemini)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                hasApiKey = (key != nil && !key!.isEmpty)
             }
         }
     }
 
     // MARK: - 1. Subheader Section (Status Badge & Auto-Log Toggle)
     private var subheaderSection: some View {
-        let hasKey: Bool = {
-            let key = KeychainStore.shared.getAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return key != nil && !key!.isEmpty
-        }()
+        let hasKey = hasApiKey
 
         return VStack(spacing: 8) {
             HStack {

@@ -1,14 +1,13 @@
 import Foundation
 #if canImport(OrchardDomain)
-#if canImport(OrchardDomain)
 import OrchardDomain
-#endif
 #endif
 
 /// Manages persistence of WidgetTodaySnapshot inside the shared App Group container.
 public struct WidgetSnapshotStore: @unchecked Sendable {
     public static let appGroupIdentifier = "group.com.skyd3n.orchard"
     public static let snapshotKey = "orchard.widget.today_snapshot"
+    public static let pendingMealIdsKey = "orchard.widget.pending_meal_ids"
 
     private let userDefaults: UserDefaults
 
@@ -30,5 +29,24 @@ public struct WidgetSnapshotStore: @unchecked Sendable {
             return nil
         }
         return snapshot
+    }
+
+    /// Records a meal ID tapped from the Widget so the main app can reconcile it into logs.
+    public func recordPendingMealLog(mealId: String) {
+        guard !mealId.isEmpty else { return }
+        var ids = userDefaults.stringArray(forKey: Self.pendingMealIdsKey) ?? []
+        if !ids.contains(mealId) {
+            ids.append(mealId)
+            userDefaults.set(ids, forKey: Self.pendingMealIdsKey)
+        }
+    }
+
+    /// Consumes and clears any pending meal IDs logged via the Widget.
+    public func consumePendingMealLogs() -> [String] {
+        let ids = userDefaults.stringArray(forKey: Self.pendingMealIdsKey) ?? []
+        if !ids.isEmpty {
+            userDefaults.removeObject(forKey: Self.pendingMealIdsKey)
+        }
+        return ids
     }
 }

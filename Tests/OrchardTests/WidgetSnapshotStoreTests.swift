@@ -44,4 +44,19 @@ final class WidgetSnapshotStoreTests: XCTestCase {
         let store = WidgetSnapshotStore(userDefaults: defaults)
         XCTAssertNil(store.load())
     }
+
+    func testRecordAndConsumePendingMealLogs() throws {
+        let suiteName = "test.orchard.widget.pending.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WidgetSnapshotStore(userDefaults: defaults)
+        store.recordPendingMealLog(mealId: "meal_1")
+        store.recordPendingMealLog(mealId: "meal_1") // duplicate ignored
+        store.recordPendingMealLog(mealId: "meal_2")
+
+        let consumed = store.consumePendingMealLogs()
+        XCTAssertEqual(consumed, ["meal_1", "meal_2"])
+        XCTAssertTrue(store.consumePendingMealLogs().isEmpty, "Consuming pending logs must clear the queue")
+    }
 }

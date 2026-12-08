@@ -3,13 +3,18 @@ import Foundation
 import Security
 #endif
 
-/// Thread-safe storage for Cloud AI API keys in the device Keychain with in-memory test fallback.
+/// Isolated Keychain account identifiers per AI provider to prevent API key cross-contamination.
+public enum AIKeychainAccount: String, Sendable {
+    case gemini = "gemini_llm_api_key"
+    case cloud = "cloud_llm_api_key"
+}
+
+/// Thread-safe storage for AI API keys in the device Keychain with per-provider isolation and in-memory test fallback.
 public final class KeychainStore: @unchecked Sendable {
     public static let shared = KeychainStore()
 
     private let service = "com.skyd3n.orchard.ai"
-    private let apiKeyAccount = "cloud_llm_api_key"
-    private let endpointAccount = "cloud_llm_endpoint"
+    private let legacyApiKeyAccount = "cloud_llm_api_key"
 
     private let inMemory: Bool
     private var inMemoryStorage: [String: String] = [:]
@@ -19,58 +24,94 @@ public final class KeychainStore: @unchecked Sendable {
         self.inMemory = inMemory
     }
 
-    public func saveAPIKey(_ key: String) {
+    @discardableResult
+    public func saveAPIKey(_ key: String, for account: AIKeychainAccount = .gemini) -> Bool {
         lock.lock()
         defer { lock.unlock() }
 
+        let accountName = account.rawValue
         if inMemory {
-            inMemoryStorage[apiKeyAccount] = key
+            inMemoryStorage[accountName] = key
+            return true
+        }
+
+        #if canImport(Security)
+        return saveToKeychain(account: accountName, value: key)
+        #else
+        inMemoryStorage[accountName] = key
+        return true
+        #endif
+    }
+
+    public func getAPIKey(for account: AIKeychainAccount = .gemini) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let accountName = account.rawValue
+        let value: String?
+        if inMemory {
+            value = inMemoryStorage[accountName]
+        } else {
+            #if canImport(Security)
+            value = loadFromKeychain(account: accountName)
+            #else
+            value = inMemoryStorage[accountName]
+            #endif
+        }
+
+        if let value = value {
+            // Defense-in-depth: never hand a Google Gemini key to a third-party Cloud endpoint
+            if account == .cloud && value.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("AIza") {
+                return nil
+            }
+            return value
+        }
+
+        // One-way legacy migration fallback for existing Gemini users stored under the old shared slot
+        if account == .gemini {
+            let legacyValue: String?
+            if inMemory {
+                legacyValue = inMemoryStorage[legacyApiKeyAccount]
+            } else {
+                #if canImport(Security)
+                legacyValue = loadFromKeychain(account: legacyApiKeyAccount)
+                #else
+                legacyValue = inMemoryStorage[legacyApiKeyAccount]
+                #endif
+            }
+            if let legacy = legacyValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !legacy.isEmpty,
+               !legacy.hasPrefix("sk-") {
+                return legacy
+            }
+        }
+
+        return nil
+    }
+
+    public func deleteAPIKey(for account: AIKeychainAccount = .gemini) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let accountName = account.rawValue
+        if inMemory {
+            inMemoryStorage.removeValue(forKey: accountName)
             return
         }
 
         #if canImport(Security)
-        saveToKeychain(account: apiKeyAccount, value: key)
+        deleteFromKeychain(account: accountName)
         #else
-        inMemoryStorage[apiKeyAccount] = key
-        #endif
-    }
-
-    public func getAPIKey() -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if inMemory {
-            return inMemoryStorage[apiKeyAccount]
-        }
-
-        #if canImport(Security)
-        return loadFromKeychain(account: apiKeyAccount)
-        #else
-        return inMemoryStorage[apiKeyAccount]
-        #endif
-    }
-
-    public func deleteAPIKey() {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if inMemory {
-            inMemoryStorage.removeValue(forKey: apiKeyAccount)
-            return
-        }
-
-        #if canImport(Security)
-        deleteFromKeychain(account: apiKeyAccount)
-        #else
-        inMemoryStorage.removeValue(forKey: apiKeyAccount)
+        inMemoryStorage.removeValue(forKey: accountName)
         #endif
     }
 
     // MARK: - Keychain Security Wrapper
 
     #if canImport(Security)
-    private func saveToKeychain(account: String, value: String) {
-        guard let data = value.data(using: .utf8) else { return }
+    @discardableResult
+    private func saveToKeychain(account: String, value: String) -> Bool {
+        guard let data = value.data(using: .utf8) else { return false }
 
         // Remove existing item before writing
         deleteFromKeychain(account: account)
@@ -83,7 +124,13 @@ public final class KeychainStore: @unchecked Sendable {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
 
-        SecItemAdd(query as CFDictionary, nil)
+        let status = SecItemAdd(query as CFDictionary, nil)
+        #if DEBUG
+        if status != errSecSuccess {
+            print("⚠️ KeychainStore save failed for '\(account)' with OSStatus: \(status)")
+        }
+        #endif
+        return status == errSecSuccess
     }
 
     private func loadFromKeychain(account: String) -> String? {

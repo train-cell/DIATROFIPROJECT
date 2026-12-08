@@ -104,27 +104,29 @@ public struct OrchardView: View {
                         status = .partial
                     }
                 } else {
-                    // Historical days simulation / sample deterministic logic based on day
-                    if day % 7 == 0 {
+                    // Load real persisted logs & template for this historical calendar day (zero fabricated simulation)
+                    let dayLogs = container.persistedLogEntries(for: date)
+                    let doneLogs = dayLogs.filter { $0.status == .done }
+                    let dateKey = AppContainer.dateKey(for: date)
+                    let templateKey = container.selectedTemplatesByDate[dateKey]
+                        ?? container.plan.templateKey(for: date)
+                        ?? "training"
+                    let template = container.plan.templates[templateKey]
+                    let plannedMeals = template?.items.filter { $0.type == .meal } ?? []
+                    let plannedDayKcal = plannedMeals.reduce(0.0) { $0 + ($1.kcal ?? 0.0) }
+
+                    eaten = doneLogs.reduce(0.0) { $0 + ($1.kcal ?? 0.0) }
+                    planned = plannedDayKcal
+                    meals = doneLogs.count
+
+                    if templateKey == "rest" && plannedMeals.isEmpty {
                         status = .restDay
-                        eaten = 1800
-                        planned = 1800
-                        meals = 3
-                    } else if day % 5 == 0 {
-                        status = .partial
-                        eaten = 1450
-                        planned = 2100
-                        meals = 3
-                    } else if day % 9 == 0 {
+                    } else if doneLogs.isEmpty {
                         status = .emptyPast
-                        eaten = 0
-                        planned = 2000
-                        meals = 0
-                    } else {
+                    } else if (plannedDayKcal > 0 && eaten >= plannedDayKcal * 0.9) || (!plannedMeals.isEmpty && doneLogs.count >= plannedMeals.count) {
                         status = .fullTarget
-                        eaten = 2150
-                        planned = 2100
-                        meals = 4
+                    } else {
+                        status = .partial
                     }
                 }
 
@@ -201,6 +203,7 @@ public struct OrchardView: View {
                     .background(Color.secondary.opacity(0.12))
                     .clipShape(Circle())
             }
+            .accessibilityLabel("Προηγούμενος μήνας")
 
             Spacer()
 
@@ -220,6 +223,7 @@ public struct OrchardView: View {
                     .background(Color.secondary.opacity(0.12))
                     .clipShape(Circle())
             }
+            .accessibilityLabel("Επόμενος μήνας")
         }
         .padding(.horizontal, 4)
     }
@@ -365,6 +369,7 @@ public struct OrchardView: View {
         }
         .buttonStyle(.plain)
         .disabled(day.status == .future)
+        .accessibilityLabel("Ημέρα \(day.dayNumber), \(day.status.title)")
     }
 
     // MARK: - Selected Day Card

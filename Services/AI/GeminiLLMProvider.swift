@@ -56,6 +56,55 @@ public struct ConnectionTestResult: Sendable, Codable, Equatable {
     }
 }
 
+/// Thread-safe in-memory cooldown cache to avoid hammering rate-limited (429), overloaded (503),
+/// or unavailable (404) Gemini models on every consecutive request.
+final class GeminiModelCooldownCache: @unchecked Sendable {
+    static let shared = GeminiModelCooldownCache()
+
+    private var cooldownUntil: [String: Date] = [:]
+    private let lock = NSLock()
+
+    func isCoolingDown(_ model: String, now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let expiry = cooldownUntil[model] else { return false }
+        if now >= expiry {
+            cooldownUntil.removeValue(forKey: model)
+            return false
+        }
+        return true
+    }
+
+    func recordFailure(for model: String, statusCode: Int?, now: Date = Date()) {
+        let duration: TimeInterval
+        switch statusCode {
+        case 404:
+            duration = 600 // 10 minutes for unavailable model
+        case 429:
+            duration = 60  // 60 seconds for rate-limited model
+        case 503:
+            duration = 30  // 30 seconds for temporarily overloaded model
+        default:
+            return
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        cooldownUntil[model] = now.addingTimeInterval(duration)
+    }
+
+    func recordSuccess(for model: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        cooldownUntil.removeValue(forKey: model)
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        cooldownUntil.removeAll()
+    }
+}
+
 /// Production LLM provider connecting to Google Gemini API using the user's
 /// "Bring Your Own Key" (stored securely in Keychain) with an automated Fallback Chain
 /// covering all available Flash, Flash-Lite, and Pro generations (3.x, 2.5, 2.0, 1.5)
@@ -195,15 +244,19 @@ public struct GeminiLLMProvider: LLMProvider, @unchecked Sendable {
     public let modelChain: [String]
     private let customApiKey: String?
     private let urlSession: URLSession
+    private let useCooldownCache: Bool
 
     public init(
         apiKey: String? = nil,
         preferredModel: String? = nil,
         modelChain: [String] = GeminiLLMProvider.defaultFreeModelChain,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        useCooldownCache: Bool? = nil
     ) {
         self.customApiKey = apiKey
         self.urlSession = session
+        // Enable cooldown cache automatically for live URLSession.shared; disable for custom test sessions unless requested
+        self.useCooldownCache = useCooldownCache ?? (session === URLSession.shared)
 
         let baseChain = modelChain.isEmpty ? GeminiLLMProvider.defaultFreeModelChain : modelChain
 
@@ -234,7 +287,7 @@ public struct GeminiLLMProvider: LLMProvider, @unchecked Sendable {
         if let key = customApiKey, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return key
         }
-        return KeychainStore.shared.getAPIKey()
+        return KeychainStore.shared.getAPIKey(for: .gemini)
     }
 
     public func isAvailable() async -> Bool {
@@ -256,7 +309,16 @@ public struct GeminiLLMProvider: LLMProvider, @unchecked Sendable {
 
         var attemptHistory: [(model: String, status: Int?, message: String)] = []
 
-        for (index, model) in modelChain.enumerated() {
+        // Filter out models currently in cooldown (fall back to full chain if all models are cooling down)
+        let activeChain: [String]
+        if useCooldownCache {
+            let ready = modelChain.filter { !GeminiModelCooldownCache.shared.isCoolingDown($0) }
+            activeChain = ready.isEmpty ? modelChain : ready
+        } else {
+            activeChain = modelChain
+        }
+
+        for (index, model) in activeChain.enumerated() {
             let start = CFAbsoluteTimeGetCurrent()
             do {
                 let decoded = try await executeSingleModelRequest(
@@ -266,6 +328,10 @@ public struct GeminiLLMProvider: LLMProvider, @unchecked Sendable {
                     systemPrompt: systemPrompt,
                     schema: schema
                 )
+
+                if useCooldownCache {
+                    GeminiModelCooldownCache.shared.recordSuccess(for: model)
+                }
 
                 let durationMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
                 await TelemetryService.shared.log(
@@ -290,6 +356,10 @@ public struct GeminiLLMProvider: LLMProvider, @unchecked Sendable {
                 // Fast-fail if API key itself is unauthorized or invalid
                 if error.isFatalAuthError {
                     throw LLMError.unavailable("Gemini API Key rejected: \(error.message)")
+                }
+
+                if useCooldownCache {
+                    GeminiModelCooldownCache.shared.recordFailure(for: model, statusCode: error.statusCode)
                 }
 
                 // Fallback to next model in chain for 429 (rate limit), 503 (overload), 404 (not enabled yet), etc.

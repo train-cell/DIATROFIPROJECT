@@ -86,10 +86,12 @@ public struct SettingsView: View {
             }
             .task {
                 await loadTelemetryStats()
-                if let savedKey = KeychainStore.shared.getAPIKey() {
-                    apiKey = savedKey
-                }
+                loadApiKeyForSelectedProvider()
                 UserDefaults.standard.removeObject(forKey: "orchard_ai_api_key")
+            }
+            .onChange(of: selectedAIProvider) { _, _ in
+                loadApiKeyForSelectedProvider()
+                geminiTestResult = nil
             }
         }
     }
@@ -234,7 +236,18 @@ public struct SettingsView: View {
         }
     }
 
+    private var currentKeychainAccount: AIKeychainAccount {
+        selectedAIProvider == "cloud" ? .cloud : .gemini
+    }
+
+    private func loadApiKeyForSelectedProvider() {
+        apiKey = KeychainStore.shared.getAPIKey(for: currentKeychainAccount) ?? ""
+    }
+
     private func signingBannerTitle(hours: Int, days: Int) -> String {
+        if !signingGuard.hasEmbeddedProvisioningProfile {
+            return "Προφίλ Ανάπτυξης / Simulator"
+        }
         if hours > 48 {
             return "Ενεργό Προφίλ: \(days) ημέρες απομένουν"
         } else if hours > 2 {
@@ -245,6 +258,9 @@ public struct SettingsView: View {
     }
 
     private func signingBannerSubtitle(hours: Int) -> String {
+        if !signingGuard.hasEmbeddedProvisioningProfile {
+            return "Δεν βρέθηκε embedded.mobileprovision (ενεργό μόνο σε sideloaded iPhone)."
+        }
         if hours > 48 {
             return "Το προφίλ σας λειτουργεί κανονικά."
         } else if hours > 2 {
@@ -529,7 +545,7 @@ public struct SettingsView: View {
 
                         HStack(spacing: 12) {
                             Button {
-                                KeychainStore.shared.saveAPIKey(apiKey)
+                                KeychainStore.shared.saveAPIKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), for: currentKeychainAccount)
                                 Haptics.success()
                                 showApiKeySavedToast = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {

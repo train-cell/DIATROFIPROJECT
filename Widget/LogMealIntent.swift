@@ -28,9 +28,21 @@ public struct LogMealIntent: AppIntent {
     }
 
     public func perform() async throws -> some IntentResult {
+        guard !mealId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .result()
+        }
+
         let store = WidgetSnapshotStore()
         if var current = store.load() {
-            current.progressFraction = min(1.0, current.progressFraction + 0.25)
+            // Only apply if mealId matches the active nextMealId (prevents duplicate taps / stale IDs)
+            guard current.nextMealId == mealId else {
+                return .result()
+            }
+
+            store.recordPendingMealLog(mealId: mealId)
+            current.nextMealId = nil
+            current.nextMealTitle = "Αναμένεται συγχρονισμός..."
+            current.nextMealTime = nil
             current.lastUpdated = Date()
             store.save(snapshot: current)
         }

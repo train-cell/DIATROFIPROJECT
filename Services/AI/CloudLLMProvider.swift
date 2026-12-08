@@ -29,7 +29,7 @@ public final class CloudLLMProvider: LLMProvider, @unchecked Sendable {
         if let explicit = customApiKey, !explicit.trimmingCharacters(in: .whitespaces).isEmpty {
             return explicit
         }
-        return keychainStore.getAPIKey()
+        return keychainStore.getAPIKey(for: .cloud)
     }
 
     public func isAvailable() async -> Bool {
