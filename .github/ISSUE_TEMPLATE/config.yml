@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Q&A, nutrition workflows & ideas)
+    url: https://github.com/train-cell/DIATROFIPROJECT/discussions
+    about: Ask questions, share athletic protocol setups, or discuss feature ideas.
+  - name: Security Advisory
+    url: https://github.com/train-cell/DIATROFIPROJECT/security/advisories/new
+    about: Report a security or privacy vulnerability privately.

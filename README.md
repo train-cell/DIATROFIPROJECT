@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/Wearable-Apple_Watch_Ultra_3_/_HealthKit-FF2D55?style=flat-square&logo=apple-watch&logoColor=white" alt="Apple Watch HealthKit" />
   <img src="https://img.shields.io/badge/Tests-189_Xcode_/_174_SwiftPM_Passing-brightgreen?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/License-MIT-gray?style=flat-square" alt="MIT License" />
+  <a href="https://github.com/train-cell/DIATROFIPROJECT/discussions"><img src="https://img.shields.io/badge/GitHub-Discussions-6E5494?style=flat-square&logo=github" alt="Discussions" /></a>
 </p>
 
 ---
@@ -226,8 +227,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test \
 
 ### 1. Clone & Setup
 ```bash
-git clone https://github.com/train-cell/The-DIAtrofi-Project.git
-cd The-DIAtrofi-Project
+git clone https://github.com/train-cell/DIATROFIPROJECT.git
+cd DIATROFIPROJECT
 ```
 
 ### 2. Configure Nutrition Plan
@@ -250,6 +251,16 @@ open Orchard.xcodeproj
 1. Select target **Orchard** $\rightarrow$ **Signing & Capabilities**.
 2. Select your **Personal Team** (free Apple ID certificate).
 3. Connect your device and press **`Cmd + R`**.
+
+---
+
+## 🤝 Contributing & Community
+
+Contributions are welcome — from domain nutrition/recovery logic and SwiftUI views to HealthKit tests and documentation!
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for local setup (`XcodeGen`, `plan.sample.json`, `swift test`) and offline-first privacy guidelines.
+- Open a [Bug Report or Feature Request](https://github.com/train-cell/DIATROFIPROJECT/issues/new/choose) or join [GitHub Discussions](https://github.com/train-cell/DIATROFIPROJECT/discussions).
+- Please review our [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md).
 
 ---
 

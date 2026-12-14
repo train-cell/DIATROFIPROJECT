@@ -1,0 +1,23 @@
+name: Feature Request
+description: Suggest an enhancement for nutrition planning, recovery metrics, or AI coaching
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem / motivation
+      description: What athletic nutrition or recovery workflow would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Offline-first & privacy considerations
+      description: Confirm whether this stays offline-first or interacts with HealthKit / BYOK AI.
